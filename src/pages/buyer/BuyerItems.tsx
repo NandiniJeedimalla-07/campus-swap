@@ -49,10 +49,11 @@ const BuyerItems = () => {
     });
   }, [items, searchQuery, selectedCategory]);
 
-  const handleRequestItem = () => {
-    if (!selectedItem || !user) return;
+  const handleRequestItem = async () => {
+  if (!selectedItem || !user) return;
 
-    createRequest({
+  try {
+    await createRequest({
       itemId: selectedItem.id,
       itemName: selectedItem.name,
       buyerId: user.id,
@@ -60,17 +61,27 @@ const BuyerItems = () => {
       buyerContact: user.phone,
       sellerId: selectedItem.sellerId,
       requestedQuantity: 1,
-      durationDays: requestDuration,
+      durationDays: requestDuration
     });
 
     toast({
-      title: "Request sent!",
-      description: `The seller will review your request for ${requestDuration} day(s).`,
+      title: 'Request sent!',
+      description: 'Your request was sent to the seller.'
     });
 
     setSelectedItem(null);
     setRequestDuration(1);
-  };
+
+  } catch (error) {
+    toast({
+      variant: 'destructive',
+      title: 'Request failed',
+      description: error instanceof Error
+        ? error.message
+        : 'Please try again.'
+    });
+  }
+};
 
   const handleWhatsAppContact = (contact: string, itemName: string) => {
     const phone = contact.replace(/\D/g, '');

@@ -33,7 +33,7 @@ const Auth = () => {
   }, [user, navigate]);
 
   const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+    e.preventDefault();                         
     setIsLoading(true);
 
     try {
@@ -45,7 +45,6 @@ const Auth = () => {
             description: "You've successfully logged in.",
           });
           // Always show role selection on login
-          navigate('/select-role');
         } else {
           toast({
             variant: "destructive",

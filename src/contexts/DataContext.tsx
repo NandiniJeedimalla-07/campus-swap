@@ -7,7 +7,12 @@ import {
   addDoc,
   updateDoc,
   deleteDoc,
-  doc
+  doc,
+  serverTimestamp,
+  query,
+  where,
+  onSnapshot,
+  runTransaction
 } from 'firebase/firestore';
 
 interface DataContextType {
@@ -240,16 +245,30 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const createRequest = (request: Omit<RentalRequest, 'id' | 'createdAt' | 'status'>) => {
-    const newRequest: RentalRequest = {
-      ...request,
-      id: Date.now().toString(),
-      status: 'pending',
-      createdAt: new Date(),
-    };
-    // In future: addDoc(collection(db, 'requests'), newRequest)
-    saveRequests([...requests, newRequest]);
-  };
+ const createRequest = async (
+  request: Omit<RentalRequest, 'id' | 'createdAt' | 'status'>
+): Promise<void> => {
+  const currentUser = auth.currentUser;
+
+  if (!currentUser) {
+    throw new Error('You must be logged in to request an item.');
+  }
+
+  if (request.buyerId !== currentUser.uid) {
+    throw new Error('Invalid buyer identity.');
+  }
+
+  if (request.requestedQuantity <= 0 ||
+      request.durationDays <= 0) {
+    throw new Error('Quantity and duration must be positive.');
+  }
+
+  await addDoc(collection(db, 'rentalRequests'), {
+    ...request,
+    status: 'pending',
+    createdAt: serverTimestamp()
+  });
+};
 
   const updateRequest = (id: string, status: 'accepted' | 'rejected') => {
     const request = requests.find(r => r.id === id);

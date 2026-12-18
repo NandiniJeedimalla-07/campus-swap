@@ -118,13 +118,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         name,
         collegeId,
         phone,
-        role: 'buyer',
+        role: null,
         createdAt: new Date(), // This will be stored as Timestamp in Firestore
       };
 
       // Create user document in Firestore
       await setDoc(doc(db, 'users', user.uid), newUser);
-
+      setUser(newUser);
       // No need to setUser here, onAuthStateChanged will pick it up
       return { success: true };
     } catch (error: any) {
