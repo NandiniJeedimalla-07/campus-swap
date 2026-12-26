@@ -42,6 +42,7 @@ export interface RentalRequest {
   id: string;
   itemId: string;
   itemName: string;
+  itemType?: 'free';
   buyerId: string;
   buyerName: string;
   buyerContact: string;
@@ -54,6 +55,7 @@ export interface RentalRequest {
 
 export interface Rental {
   id: string;
+  requestId?: string;
   itemId: string;
   itemName: string;
   buyerId: string;

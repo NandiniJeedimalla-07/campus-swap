@@ -54,25 +54,38 @@ const BuyerHome = () => {
     });
   }, [items, searchQuery, selectedCategory]);
 
-  const handleRequestItem = () => {
+  const handleRequestItem = async () => {
     if (!selectedItem || !user) return;
 
-    createRequest({
-      itemId: selectedItem.id,
-      itemName: selectedItem.name,
-      buyerId: user.id,
-      buyerName: user.name,
-      buyerContact: user.phone,
-      sellerId: selectedItem.sellerId,
-      requestedQuantity: 1,
-    });
+    try {
+      await createRequest({
+        itemId: selectedItem.id,
+        itemName: selectedItem.name,
+        buyerId: user.id,
+        buyerName: user.name,
+        buyerContact: user.phone,
+        sellerId: selectedItem.sellerId,
+        requestedQuantity: 1,
+        durationDays: 1,
+      });
 
-    toast({
-      title: "Request sent!",
-      description: "The seller will review your request.",
-    });
+      toast({
+        title: "Request sent!",
+        description: "The seller will review your request.",
+      });
 
-    setSelectedItem(null);
+      setSelectedItem(null);
+    } catch (error) {
+      console.error('Request submission failed:', error);
+
+      toast({
+        title: "Request failed",
+        description: error instanceof Error
+          ? error.message
+          : "Unable to send your request. Please try again.",
+        variant: "destructive",
+      });
+    }
   };
 
   const handleWhatsAppContact = () => {

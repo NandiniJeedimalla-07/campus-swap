@@ -1,6 +1,7 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { Item, FreeItem, RentalRequest, Rental, DEMO_ITEMS, DEMO_FREE_ITEMS } from '@/types';
 import { auth, db } from '@/lib/firebase';
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   collection,
   getDocs,
@@ -27,9 +28,12 @@ interface DataContextType {
   updateItem: (id: string, updates: Partial<Item>) => void; // Added missing updateItem
   deleteItem: (id: string) => Promise<void>;
   deleteFreeItem: (id: string) => Promise<void>;
-  createRequest: (request: Omit<RentalRequest, 'id' | 'createdAt' | 'status'>) => void; // Keeping requests local/mock for now as backend doesn't support yet
-  updateRequest: (id: string, status: 'accepted' | 'rejected') => void;
-  getSellerItems: (sellerId: string) => Item[];
+createRequest: (
+  request: Omit<RentalRequest, 'id' | 'createdAt' | 'status'>
+) => Promise<string>;updateRequest: (
+  id: string,
+  status: 'accepted' | 'rejected'
+) => Promise<void>;  getSellerItems: (sellerId: string) => Item[];
   getSellerFreeItems: (sellerId: string) => FreeItem[];
   getSellerRequests: (sellerId: string) => RentalRequest[];
   getBuyerRentals: (buyerId: string) => Rental[];
@@ -77,10 +81,20 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [requests, setRequests] = useState<RentalRequest[]>([]);
   const [rentals, setRentals] = useState<Rental[]>([]);
   const [loading, setLoading] = useState(true);
+  const requestSubmissions = useRef(new Map<string, Promise<string>>());
 
   // Use auth context if available, otherwise fallback (we'll assume auth wrapper handles waiting)
-  const currentUserId = auth.currentUser?.uid;
+const [currentUserId, setCurrentUserId] = useState<string | null>(
+  auth.currentUser?.uid ?? null
+);
 
+useEffect(() => {
+  const unsubscribe = onAuthStateChanged(auth, (user) => {
+    setCurrentUserId(user?.uid ?? null);
+  });
+
+  return unsubscribe;
+}, []);
   const fetchData = async () => {
     try {
       setLoading(true);
@@ -101,6 +115,42 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       } as FreeItem));
       setFreeItems(fetchedFreeItems);
 
+      // Fetch rentals where the logged-in user is the buyer or seller
+if (currentUserId) {
+  const buyerRentalsQuery = query(
+    collection(db, 'rentals'),
+    where('buyerId', '==', currentUserId)
+  );
+
+  const sellerRentalsQuery = query(
+    collection(db, 'rentals'),
+    where('sellerId', '==', currentUserId)
+  );
+
+  const [buyerSnapshot, sellerSnapshot] = await Promise.all([
+    getDocs(buyerRentalsQuery),
+    getDocs(sellerRentalsQuery)
+  ]);
+
+  const rentalMap = new Map<string, Rental>();
+
+  buyerSnapshot.docs.forEach(rentalDoc => {
+    rentalMap.set(rentalDoc.id, {
+      id: rentalDoc.id,
+      ...rentalDoc.data()
+    } as Rental);
+  });
+
+  sellerSnapshot.docs.forEach(rentalDoc => {
+    rentalMap.set(rentalDoc.id, {
+      id: rentalDoc.id,
+      ...rentalDoc.data()
+    } as Rental);
+  });
+
+  setRentals(Array.from(rentalMap.values()));
+}
+
     } catch (error) {
       console.error("Error fetching data:", error);
     } finally {
@@ -108,21 +158,94 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  // useEffect(() => {
+  //   fetchData();
+  //   // Load local storage for requests/rentals as they aren't in backend yet
+  //   // NOTE: In a full app, these should also be in Firestore 'requests' and 'rentals' collections.
+  //   // const storedRequests = localStorage.getItem('uniswap_requests');
+  //   // const storedRentals = localStorage.getItem('uniswap_rentals');
+  //   // if (storedRequests) setRequests(JSON.parse(storedRequests));
+  //   // if (storedRentals) setRentals(JSON.parse(storedRentals));
+  // }, []);
+
   useEffect(() => {
-    fetchData();
-    // Load local storage for requests/rentals as they aren't in backend yet
-    // NOTE: In a full app, these should also be in Firestore 'requests' and 'rentals' collections.
-    const storedRequests = localStorage.getItem('uniswap_requests');
-    const storedRentals = localStorage.getItem('uniswap_rentals');
-    if (storedRequests) setRequests(JSON.parse(storedRequests));
-    if (storedRentals) setRentals(JSON.parse(storedRentals));
-  }, []);
+  fetchData();
+
+  if (!currentUserId) {
+    setRequests([]);
+    return;
+  }
+
+  // Listen for requests where the current user is the seller.
+  const sellerQuery = query(
+    collection(db, 'rentalRequests'),
+    where('sellerId', '==', currentUserId)
+  );
+
+  // Listen for requests where the current user is the buyer.
+  const buyerQuery = query(
+    collection(db, 'rentalRequests'),
+    where('buyerId', '==', currentUserId)
+  );
+
+  let sellerRequests: RentalRequest[] = [];
+  let buyerRequests: RentalRequest[] = [];
+
+  const updateCombinedRequests = () => {
+    const combined = new Map<string, RentalRequest>();
+
+    [...sellerRequests, ...buyerRequests].forEach(request => {
+      combined.set(request.id, request);
+    });
+
+    setRequests(Array.from(combined.values()));
+  };
+
+  const unsubscribeSeller = onSnapshot(
+    sellerQuery,
+    snapshot => {
+      sellerRequests = snapshot.docs.map(requestDoc => ({
+        id: requestDoc.id,
+        ...requestDoc.data(),
+        createdAt: requestDoc.data().createdAt?.toDate()
+          ?? new Date(),
+      } as RentalRequest));
+
+      updateCombinedRequests();
+    },
+    error => {
+      console.error('Seller request listener error:', error);
+    }
+  );
+
+  const unsubscribeBuyer = onSnapshot(
+    buyerQuery,
+    snapshot => {
+      buyerRequests = snapshot.docs.map(requestDoc => ({
+        id: requestDoc.id,
+        ...requestDoc.data(),
+        createdAt: requestDoc.data().createdAt?.toDate()
+          ?? new Date(),
+      } as RentalRequest));
+
+      updateCombinedRequests();
+    },
+    error => {
+      console.error('Buyer request listener error:', error);
+    }
+  );
+
+  return () => {
+    unsubscribeSeller();
+    unsubscribeBuyer();
+  };
+}, [currentUserId]);
 
   /* Removed saveItems helpers for Items, but need them for Request/Rentals as they are local-only for now */
-  const saveRequests = (newRequests: RentalRequest[]) => {
-    setRequests(newRequests);
-    localStorage.setItem('uniswap_requests', JSON.stringify(newRequests));
-  };
+  // const saveRequests = (newRequests: RentalRequest[]) => {
+  //   setRequests(newRequests);
+  //   localStorage.setItem('uniswap_requests', JSON.stringify(newRequests));
+  // };
 
   const saveRentals = (newRentals: Rental[]) => {
     setRentals(newRentals);
@@ -247,7 +370,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
  const createRequest = async (
   request: Omit<RentalRequest, 'id' | 'createdAt' | 'status'>
-): Promise<void> => {
+): Promise<string> => {
   const currentUser = auth.currentUser;
 
   if (!currentUser) {
@@ -263,47 +386,142 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     throw new Error('Quantity and duration must be positive.');
   }
 
-  await addDoc(collection(db, 'rentalRequests'), {
-    ...request,
-    status: 'pending',
-    createdAt: serverTimestamp()
-  });
+  if (typeof request.sellerId !== 'string' || !request.sellerId) {
+    throw new Error('The item does not have a valid seller.');
+  }
+
+  const itemType = request.itemType ?? 'rental';
+  const requestKey = `${currentUser.uid}:${itemType}:${request.itemId}`;
+  const inFlightSubmission = requestSubmissions.current.get(requestKey);
+  if (inFlightSubmission) {
+    return inFlightSubmission;
+  }
+
+  const submission = (async () => {
+    const existingRequests = await getDocs(query(
+      collection(db, 'rentalRequests'),
+      where('buyerId', '==', currentUser.uid),
+      where('itemId', '==', request.itemId)
+    ));
+    const pendingRequest = existingRequests.docs.find(requestDoc => {
+      const data = requestDoc.data();
+      return data.status === 'pending'
+        && (data.itemType ?? 'rental') === itemType;
+    });
+
+    if (pendingRequest) {
+      return pendingRequest.id;
+    }
+
+    const requestRef = await addDoc(collection(db, 'rentalRequests'), {
+      ...request,
+      status: 'pending',
+      createdAt: serverTimestamp()
+    });
+    return requestRef.id;
+  })();
+
+  requestSubmissions.current.set(requestKey, submission);
+  try {
+    return await submission;
+  } finally {
+    if (requestSubmissions.current.get(requestKey) === submission) {
+      requestSubmissions.current.delete(requestKey);
+    }
+  }
 };
 
-  const updateRequest = (id: string, status: 'accepted' | 'rejected') => {
-    const request = requests.find(r => r.id === id);
-    if (request && status === 'accepted') {
-      const item = items.find(i => i.id === request.itemId);
-      if (item) {
-        const startDate = new Date();
-        const endDate = new Date(startDate);
-        endDate.setDate(startDate.getDate() + (request.durationDays || 1));
+  const updateRequest = async (
+  id: string,
+  status: 'accepted' | 'rejected'
+) => {
+  const currentUser = auth.currentUser;
+  if (!currentUser) {
+    throw new Error('You must be logged in to respond to a request.');
+  }
 
-        const newRental: Rental = {
-          id: Date.now().toString(),
-          itemId: request.itemId,
-          itemName: request.itemName,
-          buyerId: request.buyerId,
-          sellerId: request.sellerId,
-          quantity: request.requestedQuantity,
-          pricePerDay: item.pricePerDay,
-          status: 'active',
-          startDate,
-          endDate,
-        };
-        saveRentals([...rentals, newRental]);
-
-        // We update the item quantity in Firestore
-        updateItem(request.itemId, {
-          quantity: item.quantity - request.requestedQuantity,
-          availability: item.quantity - request.requestedQuantity > 0,
-        });
-      }
+  const requestRef = doc(db, 'rentalRequests', id);
+  const createdRental = await runTransaction(db, async transaction => {
+    const requestSnapshot = await transaction.get(requestRef);
+    if (!requestSnapshot.exists()) {
+      throw new Error('Request not found.');
     }
-    saveRequests(requests.map(r =>
+
+    const request = requestSnapshot.data() as RentalRequest;
+    if (request.sellerId !== currentUser.uid) {
+      throw new Error('You are not allowed to respond to this request.');
+    }
+    if (request.status !== 'pending') {
+      throw new Error('This request has already been processed.');
+    }
+
+    if (status === 'rejected') {
+      transaction.update(requestRef, { status });
+      return null;
+    }
+
+    const isFreeItem = request.itemType === 'free';
+    const itemRef = doc(
+      db,
+      isFreeItem ? 'freeItems' : 'items',
+      request.itemId
+    );
+    const itemSnapshot = await transaction.get(itemRef);
+    if (!itemSnapshot.exists()) {
+      throw new Error('Item not found.');
+    }
+
+    const itemData = itemSnapshot.data();
+    const availableQuantity = itemData.quantity;
+    if (
+      typeof availableQuantity !== 'number' ||
+      availableQuantity < request.requestedQuantity
+    ) {
+      throw new Error('There is not enough quantity available.');
+    }
+
+    const startDate = new Date();
+    const endDate = new Date(startDate);
+    endDate.setDate(startDate.getDate() + (request.durationDays || 1));
+
+    const rentalRef = doc(collection(db, 'rentals'));
+    const rental: Rental = {
+      id: rentalRef.id,
+      requestId: id,
+      itemId: request.itemId,
+      itemName: request.itemName,
+      buyerId: request.buyerId,
+      sellerId: request.sellerId,
+      quantity: request.requestedQuantity,
+      pricePerDay: itemData.pricePerDay ?? 0,
+      status: 'active',
+      startDate,
+      endDate
+    };
+
+    transaction.set(rentalRef, {
+      ...rental,
+      createdAt: serverTimestamp()
+    });
+    transaction.update(itemRef, {
+      quantity: availableQuantity - request.requestedQuantity,
+      availability: availableQuantity - request.requestedQuantity > 0
+    });
+    transaction.update(requestRef, { status });
+    return rental;
+  });
+
+  if (createdRental) {
+    setRentals(prev => [...prev, createdRental]);
+  }
+
+  // Update the request status locally; the snapshot listener will keep it in sync.
+  setRequests(prev =>
+    prev.map(r =>
       r.id === id ? { ...r, status } : r
-    ));
-  };
+    )
+  );
+};
 
   const getSellerItems = (sellerId: string) =>
     items.filter(item => item.sellerId === sellerId);
@@ -311,8 +529,32 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const getSellerFreeItems = (sellerId: string) =>
     freeItems.filter(item => item.sellerId === sellerId);
 
-  const getSellerRequests = (sellerId: string) =>
-    requests.filter(request => request.sellerId === sellerId);
+  const getSellerRequests = (sellerId: string) => {
+    const uniqueRequests = new Map<string, RentalRequest>();
+
+    requests
+      .filter(request => request.sellerId === sellerId)
+      .forEach(request => {
+        const key = `${request.buyerId}:${request.itemType ?? 'rental'}:${request.itemId}`;
+        const previous = uniqueRequests.get(key);
+        const requestTime = request.createdAt.getTime();
+        const previousTime = previous?.createdAt.getTime() ?? -1;
+
+        if (
+          !previous
+          || requestTime > previousTime
+          || (
+            requestTime === previousTime
+            && previous.status === 'pending'
+            && request.status !== 'pending'
+          )
+        ) {
+          uniqueRequests.set(key, request);
+        }
+      });
+
+    return Array.from(uniqueRequests.values());
+  };
 
   const getBuyerRentals = (buyerId: string) =>
     rentals.filter(rental => rental.buyerId === buyerId);

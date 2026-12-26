@@ -10,26 +10,61 @@ import { ClipboardList, Check, X, User, Phone, Package } from 'lucide-react';
 
 const SellerRequests = () => {
   const { user } = useAuth();
-  const { getSellerRequests, updateRequest, items } = useData();
+  const { getSellerRequests, updateRequest, items, freeItems } = useData();
   const { toast } = useToast();
 
   const requests = getSellerRequests(user?.id || '');
 
-  const handleAccept = (requestId: string) => {
-    updateRequest(requestId, 'accepted');
-    toast({
-      title: "Request accepted",
-      description: "The buyer has been notified.",
-    });
-  };
+const handleAccept = async (requestId: string) => {
+  try {
+    await updateRequest(requestId, 'accepted');
 
-  const handleReject = (requestId: string) => {
-    updateRequest(requestId, 'rejected');
     toast({
-      title: "Request rejected",
-      description: "The buyer has been notified.",
+      title: 'Request accepted',
+      description: 'The rental has been created.'
     });
-  };
+  } catch (error) {
+    console.error('Error accepting request:', error);
+
+    toast({
+      title: 'Could not accept request',
+      description: 'Please try again.',
+      variant: 'destructive'
+    });
+  }
+};
+
+//   const handleAccept = async (requestId: string) => {
+//   try {
+//     await updateRequest(requestId, 'accepted');
+
+//     toast({
+//       title: 'Request accepted',
+//       description: 'The rental has been created.',
+//     });
+//   } catch (error) {
+//     console.error('Error accepting request:', error);
+
+//     toast({
+//       title: 'Error',
+//       description: 'Could not accept the request.',
+//       variant: 'destructive',
+//     });
+//   }
+// };
+
+const handleReject = async (requestId: string) => {
+  try {
+    await updateRequest(requestId, 'rejected');
+
+    toast({
+      title: 'Request rejected',
+      description: 'The request was rejected.',
+    });
+  } catch (error) {
+    console.error('Error rejecting request:', error);
+  }
+};
 
   const getStatusColor = (status: string) => {
     switch (status) {
@@ -60,7 +95,9 @@ const SellerRequests = () => {
               Pending Requests ({pendingRequests.length})
             </h2>
             {pendingRequests.map((request, index) => {
-              const item = items.find(i => i.id === request.itemId);
+              const item = request.itemType === 'free'
+                ? freeItems.find(i => i.id === request.itemId)
+                : items.find(i => i.id === request.itemId);
               return (
                 <Card 
                   key={request.id}
@@ -106,7 +143,7 @@ const SellerRequests = () => {
                           variant="default"
                           size="sm"
                           onClick={() => handleAccept(request.id)}
-                          disabled={item && item.quantity < request.requestedQuantity}
+                          disabled={!item || item.quantity < request.requestedQuantity}
                         >
                           <Check className="h-4 w-4 mr-1" />
                           Accept

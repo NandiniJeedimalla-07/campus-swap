@@ -61,24 +61,26 @@ const BuyerItems = () => {
       buyerContact: user.phone,
       sellerId: selectedItem.sellerId,
       requestedQuantity: 1,
-      durationDays: requestDuration
+      durationDays: requestDuration,
     });
 
     toast({
-      title: 'Request sent!',
-      description: 'Your request was sent to the seller.'
+      title: "Request sent!",
+      description: "Your request has been sent to the seller.",
     });
 
     setSelectedItem(null);
     setRequestDuration(1);
 
   } catch (error) {
+    console.error('Request submission failed:', error);
+
     toast({
-      variant: 'destructive',
-      title: 'Request failed',
+      title: "Request failed",
       description: error instanceof Error
         ? error.message
-        : 'Please try again.'
+        : "Unable to send your request. Please try again.",
+      variant: "destructive",
     });
   }
 };
@@ -89,15 +91,37 @@ const BuyerItems = () => {
     window.open(`https://wa.me/${phone}?text=${message}`, '_blank');
   };
 
-  const handleRequestFreeItem = () => {
+  const handleRequestFreeItem = async () => {
     if (!selectedFreeItem || !user) return;
 
-    toast({
-      title: "Request sent!",
-      description: `You've requested "${selectedFreeItem.name}" for free up to ${selectedFreeItem.freeDays} days.`,
-    });
+    try {
+      await createRequest({
+        itemId: selectedFreeItem.id,
+        itemName: selectedFreeItem.name,
+        itemType: 'free',
+        buyerId: user.id,
+        buyerName: user.name,
+        buyerContact: user.phone,
+        sellerId: selectedFreeItem.sellerId,
+        requestedQuantity: 1,
+        durationDays: selectedFreeItem.freeDays,
+      });
 
-    setSelectedFreeItem(null);
+      toast({
+        title: "Request sent!",
+        description: `Your request for "${selectedFreeItem.name}" has been sent to the seller.`,
+      });
+      setSelectedFreeItem(null);
+    } catch (error) {
+      console.error('Free item request submission failed:', error);
+      toast({
+        title: "Request failed",
+        description: error instanceof Error
+          ? error.message
+          : "Unable to send your request. Please try again.",
+        variant: "destructive",
+      });
+    }
   };
 
   // Filter free items based on search and category
